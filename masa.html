@@ -295,6 +295,10 @@ function miadMetni(u){const m=new Map();for(const L of u.partiler)if(L.skt)m.set
 function fmtZaman(iso){if(!iso)return '';const d=new Date(iso);return isNaN(d)?iso:d.toLocaleString('tr-TR',{dateStyle:'medium',timeStyle:'short'})}
 const dosyaTarih=s=>String(s.baslangic||'').slice(0,10);
 const sayimNo=s=>String(s.id).padStart(4,'0');
+// Panoya yazma: Pano API'si, olmazsa (Bilgi Sistemi'nin çerçevesinde izin verilmeyebilir) seçip kopyalama
+async function panoyaYaz(t){try{await navigator.clipboard.writeText(t);return true}catch(e){}
+  const a=document.createElement('textarea');a.value=t;a.readOnly=true;a.style.cssText='position:fixed;top:-1000px;opacity:0';document.body.append(a);a.select();
+  let ok=false;try{ok=document.execCommand('copy')}catch(e){}a.remove();return ok}
 let toastT;function toast(m){const t=$('toast');t.textContent=m;t.hidden=false;clearTimeout(toastT);toastT=setTimeout(()=>t.hidden=true,3000)}
 function el(etiket,sinif,metin){const e=document.createElement(etiket);if(sinif)e.className=sinif;if(metin!=null)e.textContent=metin;return e}
 function indirDosya(ad,metin,tur){
@@ -321,7 +325,7 @@ async function karekodsuzIndir(s,tur,kisi){
     const ad=`sayim-${sayimNo(s)}-${dosyaTarih(s)}${kisiEki(kisi)}`,kim=kisi?` (${kisi})`:'';
     if(tur==='barkod'||tur==='kopya'){const t=barkodTxt(satirlar);if(!t){toast(kisi?`${kisi} bu sayımda karekodsuz ürün okutmamış`:`Sayım #${s.id}'de karekodsuz ürün yok`);return}
       const n=t.split('\r\n').length;
-      if(tur==='kopya'){try{await navigator.clipboard.writeText(t);toast(`${n} barkod${kim} panoya kopyalandı`)}catch(e){toast('Panoya kopyalanamadı; TXT olarak indirin')}return}
+      if(tur==='kopya'){toast(await panoyaYaz(t)?`${n} barkod${kim} panoya kopyalandı`:'Panoya kopyalanamadı; TXT olarak indirin');return}
       indirDosya(ad+'-barkod.txt',t,'text/plain;charset=utf-8');toast(`Barkod listesi${kim} indirildi (${n} kutu)`)}
     else{const n=qrSatirlari(satirlar).length;if(!n){toast(kisi?`${kisi} bu sayımda QR etiketli ürün okutmamış`:`Sayım #${s.id}'de QR etiketli ürün yok`);return}
       indirDosya(ad+'-qr.xlsx',qrXlsx(satirlar),'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');toast(`QR etiketli ürünler${kim} indirildi (${n} satır)`)}}
@@ -531,8 +535,8 @@ $('bagBtn').onclick=()=>{
   try{kutu.append(new ZXing.BrowserQRCodeSvgWriter().write(bag,300,300))}catch(e){kutu.textContent='Karekod çizilemedi; bağlantıyı kopyalayın.'}
   $('bagIn').value=bag;$('bagBox').hidden=false};
 $('bagKapat').onclick=()=>{$('bagBox').hidden=true;$('bagKod').textContent=''};
-$('bagKopya').onclick=()=>{const t=$('bagIn').value;
-  (navigator.clipboard?navigator.clipboard.writeText(t):Promise.reject()).then(()=>toast('Bağlantı kopyalandı'),()=>{$('bagIn').select();toast('Bağlantı seçildi; kopyalayın')})};
+$('bagKopya').onclick=async()=>{const t=$('bagIn').value;
+  if(await panoyaYaz(t))toast('Bağlantı kopyalandı');else{$('bagIn').select();toast('Bağlantı seçildi; kopyalayın')}};
 $('resetBtn').onclick=()=>{$('resetConfirm').hidden=false};
 $('resetNo').onclick=()=>{$('resetConfirm').hidden=true};
 $('resetYes').onclick=async()=>{
