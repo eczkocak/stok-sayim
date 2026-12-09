@@ -164,7 +164,8 @@ tr.ayrinti>td{background:var(--sunk);padding:10px 12px 12px}
         <button type="button" id="csvBtn">Ürün listesi (CSV)</button>
         <span style="flex:1 1 auto"></span>
         <button type="button" id="adlarBtn">Ürün isimleri yükle</button><input id="adlarIn" type="file" accept=".csv,.txt,text/csv,text/plain" hidden>
-        <span class="ipucu sol" tabindex="0" id="adlarIpucu" data-ipucu="Tria'dan fiyat listesini (barkod ve ürün adı olan CSV; ayırıcı ; , ya da sekme) dışa aktarıp seçin. Yeni ürünler eklenir, adı değişenler güncellenir, eskiler silinmez. İsimler burada ve bütün telefonlarda görünür."></span>
+        <button type="button" id="envBtn" hidden>Envanterden güncelle</button>
+        <span class="ipucu sol" tabindex="0" id="adlarIpucu" data-ipucu="Ürün isimleri yükle: Tria'dan fiyat listesini (barkod ve ürün adı olan CSV; ayırıcı ; , ya da sekme) dışa aktarıp seçin. Envanterden güncelle (yalnız Bilgi Sistemi içinde): Sipariş Planı'ndaki ürün listesi gönderilir. Yeni ürünler eklenir, adı değişenler güncellenir, eskiler silinmez. İsimler burada ve bütün telefonlarda görünür."></span>
         <button type="button" id="bagBtn">Telefon bağla</button>
         <button type="button" id="resetBtn" class="danger">Yeni sayım başlat</button>
       </div>
@@ -356,7 +357,7 @@ function kisiTablosu(){
 }
 function ciz(){listeCiz();gecmisCiz();adlarIpucuCiz()}
 function adlarIpucuCiz(){const e=$('adlarIpucu'),b=e.querySelector('.balon');if(!b)return;
-  const n=durum.urun_adi_sayisi;b.textContent=(n?`${n.toLocaleString('tr-TR')} ürün ismi yüklü. `:'')+e.dataset.ipucu}
+  const n=durum.urun_adi_sayisi;b.textContent=(n?`${n.toLocaleString('tr-TR')} ürün ismi yüklü. `:'')+(envBilgi?`Bilgi Sistemi'nde ${envBilgi}. `:'')+e.dataset.ipucu}
 function listeCiz(){
   const V=gorunen(),s=V.sayim,kisiler=kisiTablosu();
   if(!kisiler.has(kisiSec))kisiSec='';
@@ -557,18 +558,54 @@ $('adlarIn').addEventListener('change',async e=>{
   for(const l of satirlar){const c=satirBol(l,ayr),bi=c.findIndex(x=>/^\d{8,14}$/.test(x));if(bi<0)continue;
     const ad=c.find((x,i)=>i!==bi&&/[A-Za-zÇĞİÖŞÜçğıöşü]{2,}/.test(x));if(!ad)continue;
     adlar[c[bi].padStart(14,'0')]=ad.slice(0,200)}
-  const ks=Object.keys(adlar);
-  if(!ks.length){toast('Dosyada barkod ve ürün adı sütunu bulunamadı');return}
+  if(!Object.keys(adlar).length){toast('Dosyada barkod ve ürün adı sütunu bulunamadı');return}
   const btn=$('adlarBtn');btn.disabled=true;btn.textContent='Yükleniyor…';
-  try{for(let i=0;i<ks.length;i+=5000){const p={};ks.slice(i,i+5000).forEach(k=>p[k]=adlar[k]);await apiPost('urun_adlari',{adlar:p})}
-    toast(`${ks.length.toLocaleString('tr-TR')} ürün ismi yüklendi`);durum.rev='';durumCek()}
+  try{const n=await adlarGonder(adlar);toast(`${n.toLocaleString('tr-TR')} ürün ismi yüklendi`)}
   catch(err){toast('İsimler yüklenemedi: '+err.message)}
   finally{btn.disabled=false;btn.textContent='Ürün isimleri yükle'}
 });
+/** Ürün adlarını Google'a yazar (5.000'lik parçalarla); yazılan sayıyı döner. */
+async function adlarGonder(adlar){
+  const ks=Object.keys(adlar);
+  for(let i=0;i<ks.length;i+=5000){const p={};ks.slice(i,i+5000).forEach(k=>p[k]=adlar[k]);await apiPost('urun_adlari',{adlar:p})}
+  durum.rev='';durumCek();return ks.length}
+
+/* Bilgi Sistemi (Stok Analizi) çerçevesindeyken: Sipariş Planı'nın ürün listesi oradan istenir (postMessage). Üst
+   sayfa yerel dosya (file://) olduğu için adresi denetlenemez; yalnız üst pencereden gelen yanıt alınır. */
+const UST=window.parent!==window?window.parent:null;
+var envBilgi='',envBekle=null;   // var: adlarIpucuCiz bu satırdan önce çağrılabilir
+window.addEventListener('message',e=>{
+  if(!UST||e.source!==UST||!e.data||typeof e.data!=='object')return;
+  const d=e.data;
+  if(d.tur==='stokSayimUrunVar'&&typeof d.n==='number'){
+    envBilgi=`${d.n.toLocaleString('tr-TR')} ürün${d.tarih?' ('+String(d.tarih).slice(0,20)+')':''}`;
+    $('envBtn').hidden=!(d.n>0);$('envBtn').title=envBilgi;adlarIpucuCiz()}
+  else if(d.tur==='stokSayimUrunler'&&envBekle){const f=envBekle;envBekle=null;f(d)}
+});
+if(UST)UST.postMessage({tur:'stokSayimMerhaba'},'*');
+$('envBtn').onclick=async()=>{
+  if(!UST||envBekle)return;
+  const btn=$('envBtn');btn.disabled=true;btn.textContent='Alınıyor…';
+  try{
+    const d=await new Promise((ok,no)=>{envBekle=ok;UST.postMessage({tur:'stokSayimUrunIste'},'*');
+      setTimeout(()=>{if(envBekle){envBekle=null;no(new Error('Bilgi Sistemi yanıt vermedi'))}},10000)});
+    const adlar={};
+    for(const [k,v] of Object.entries(d.adlar&&typeof d.adlar==='object'?d.adlar:{}))
+      if(/^\d{14}$/.test(k)&&typeof v==='string'&&v.trim())adlar[k]=v.trim().slice(0,200);
+    if(!Object.keys(adlar).length){toast('Bilgi Sistemi\'nde ürün listesi yok');return}
+    btn.textContent='Yükleniyor…';
+    const n=await adlarGonder(adlar);toast(`${n.toLocaleString('tr-TR')} ürün ismi envanterden güncellendi`)}
+  catch(err){toast('Güncellenemedi: '+err.message)}
+  finally{btn.disabled=false;btn.textContent='Envanterden güncelle'}
+};
 
 /* ---------- ? ipuçları ---------- */
 const SORU='<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M11 18h2v-2h-2v2zm1-16C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8zm0-14c-2.21 0-4 1.79-4 4h2c0-1.1.9-2 2-2s2 .9 2 2c0 2-3 1.75-3 5h2c0-2.25 3-2.5 3-5 0-2.21-1.79-4-4-4z"/></svg>';
-document.querySelectorAll('.ipucu').forEach(e=>{e.innerHTML=SORU;const b=el('span','balon',e.dataset.ipucu);e.append(b);e.setAttribute('aria-label',e.dataset.ipucu)});
+document.querySelectorAll('.ipucu').forEach(e=>{e.innerHTML=SORU;const b=el('span','balon',e.dataset.ipucu);e.append(b);e.setAttribute('aria-label',e.dataset.ipucu);
+  e.addEventListener('mouseenter',()=>balonSigdir(b));e.addEventListener('focus',()=>balonSigdir(b))});
+/** Balon ekrandan taşmasın (dar pencerede, ör. Bilgi Sistemi çerçevesinde düğmeler alt satıra kayınca). */
+function balonSigdir(b){b.style.translate='';requestAnimationFrame(()=>{const r=b.getBoundingClientRect();if(!r.width)return;   // görünür olduktan sonra ölç
+  const dx=r.left<8?8-r.left:r.right>innerWidth-8?innerWidth-8-r.right:0;if(dx)b.style.translate=dx+'px 0'})}
 
 kurulumCiz();baglantiCiz();ciz();durumCek();
 })();
