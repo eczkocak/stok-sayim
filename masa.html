@@ -154,13 +154,14 @@ tr.ayrinti>td{background:var(--sunk);padding:10px 12px 12px}
     </section>
 
     <section class="panel" aria-label="Dışa aktarma">
-      <div class="label">TXT / EXCEL AL<span class="ipucu" tabindex="0" data-ipucu="Karekod listesi: açık sayımdaki karekodlu kutular, her kutu bir satır (Tria'ya aktarılacak dosya). Barkod listesi: karekodsuz bütün kutular (EAN-13 barkodlu ve QR etiketli), her kutu bir satır; Kopyala ile dosya açmadan panoya alınır. QR etiketli: eczane etiketli ürünler Excel'de; ürün adı, aynı barkodun her miadı ayrı satırda toplam adet. Solda bir kişi seçiliyse dosyalar yalnız onun okuttuklarını verir (düğmelerde adı yazar; ör. Mete karekod listesi: yalnız Mete'nin okuttuğu karekodlar). Dosyalar İndirilenler klasörüne iner."></span></div>
+      <div class="label">TXT / EXCEL AL<span class="ipucu" tabindex="0" data-ipucu="Karekod listesi: açık sayımdaki karekodlu kutular, her kutu bir satır (Tria'ya aktarılacak dosya). Barkod listesi: karekodsuz bütün kutular (EAN-13 barkodlu ve QR etiketli), her kutu bir satır; Kopyala ile dosya açmadan panoya alınır. QR etiketli: eczane etiketli ürünler Excel'de; ürün adı, aynı barkodun her miadı ayrı satırda toplam adet. Barkodlu: karekodu ve QR etiketi olmayan (yalnız barkodla ya da elle sayılan) ürünler aynı biçimde Excel'de. Solda bir kişi seçiliyse dosyalar yalnız onun okuttuklarını verir (düğmelerde adı yazar; ör. Mete karekod listesi: yalnız Mete'nin okuttuğu karekodlar). Dosyalar İndirilenler klasörüne iner."></span></div>
       <div class="row">
         <button type="button" class="primary" id="txtBtn">Karekod listesi (TXT)</button>
         <label class="secim"><input type="checkbox" id="gsOpt">GS ayırıcı<span class="ipucu" tabindex="0" data-ipucu="Tria karekodları GS (grup ayırıcı) karakteriyle istiyorsa işaretleyin. Bilmiyorsanız işaretlemeyin."></span></label>
         <button type="button" id="barkodTxtBtn">Barkod listesi (TXT)</button>
         <button type="button" id="barkodKopyaBtn">Kopyala</button>
         <button type="button" id="qrXlsxBtn">QR etiketli ürünler (Excel)</button>
+        <button type="button" id="barkodXlsxBtn">Barkodlu ürünler (Excel)</button>
         <button type="button" id="csvBtn">Ürün listesi (CSV)</button>
         <span style="flex:1 1 auto"></span>
         <button type="button" id="adlarBtn">Ürün isimleri yükle</button><input id="adlarIn" type="file" accept=".csv,.txt,text/csv,text/plain" hidden>
@@ -328,6 +329,8 @@ async function karekodsuzIndir(s,tur,kisi){
       const n=t.split('\r\n').length;
       if(tur==='kopya'){toast(await panoyaYaz(t)?`${n} barkod${kim} panoya kopyalandı`:'Panoya kopyalanamadı; TXT olarak indirin');return}
       indirDosya(ad+'-barkod.txt',t,'text/plain;charset=utf-8');toast(`Barkod listesi${kim} indirildi (${n} kutu)`)}
+    else if(tur==='barkodXlsx'){const n=barkodSatirlari(satirlar).length;if(!n){toast(kisi?`${kisi} bu sayımda yalnız barkodlu ürün okutmamış`:`Sayım #${s.id}'de yalnız barkodlu ürün yok`);return}
+      indirDosya(ad+'-barkodlu.xlsx',barkodXlsx(satirlar),'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');toast(`Barkodlu ürünler${kim} indirildi (${n} satır)`)}
     else{const n=qrSatirlari(satirlar).length;if(!n){toast(kisi?`${kisi} bu sayımda QR etiketli ürün okutmamış`:`Sayım #${s.id}'de QR etiketli ürün yok`);return}
       indirDosya(ad+'-qr.xlsx',qrXlsx(satirlar),'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');toast(`QR etiketli ürünler${kim} indirildi (${n} satır)`)}}
   catch(e){toast(eskiKod(e))}
@@ -373,6 +376,7 @@ function listeCiz(){
   $('txtBtn').textContent=ks?`${ks}karekod listesi (TXT)`:'Karekod listesi (TXT)';
   $('barkodTxtBtn').textContent=ks?`${ks}barkod listesi (TXT)`:'Barkod listesi (TXT)';
   $('qrXlsxBtn').textContent=ks?`${ks}QR etiketli (Excel)`:'QR etiketli ürünler (Excel)';
+  $('barkodXlsxBtn').textContent=ks?`${ks}barkodlu (Excel)`:'Barkodlu ürünler (Excel)';
   $('temizleBtn').textContent=kisiSec?`Okumalarını temizle (${kisiSec})`:'Listeyi temizle';
   $('temizleBtn').hidden=!V.urunler.length;
 
@@ -528,6 +532,7 @@ $('csvBtn').onclick=()=>{if(gs())sayimIndir(gs(),'csv')};
 $('barkodTxtBtn').onclick=()=>{if(gs())karekodsuzIndir(gs(),'barkod',kisiSec)};
 $('barkodKopyaBtn').onclick=()=>{if(gs())karekodsuzIndir(gs(),'kopya',kisiSec)};
 $('qrXlsxBtn').onclick=()=>{if(gs())karekodsuzIndir(gs(),'qr',kisiSec)};
+$('barkodXlsxBtn').onclick=()=>{if(gs())karekodsuzIndir(gs(),'barkodXlsx',kisiSec)};
 $('acigaDon').onclick=()=>{secili=null;acikUrun=null;ciz()};
 document.querySelectorAll('.sekme button').forEach(b=>b.onclick=()=>{gorunum=b.dataset.gorunum;lsSet('masa-gorunum',gorunum);ciz()});
 $('ara').addEventListener('input',ciz);

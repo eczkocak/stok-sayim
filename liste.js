@@ -10,8 +10,12 @@
 
   w.barkodTxt = satirlar => [...satirlar].sort(sirala).flatMap(s => Array(s.adet).fill(s.barkod)).join('\r\n');
 
-  w.qrSatirlari = satirlar => satirlar.filter(s => s.tur === 'qr').sort(sirala)
+  // Excel satırları (barkod, ad, miad ay/yıl, adet): tur "qr" (QR etiketli) ya da "barkod" (yalnız barkodlu:
+  // karekodu ve QR etiketi olmayan, elle girilen dahil)
+  w.turSatirlari = (satirlar, tur) => satirlar.filter(s => s.tur === tur).sort(sirala)
     .map(s => [s.barkod, s.ad || '', s.ay ? s.ay.slice(5, 7) + '/' + s.ay.slice(0, 4) : '', s.adet]);
+  w.qrSatirlari = satirlar => w.turSatirlari(satirlar, 'qr');
+  w.barkodSatirlari = satirlar => w.turSatirlari(satirlar, 'barkod');
 
   // ---------------------------------------------------------------- xlsx --
   const xml = v => String(v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -88,4 +92,5 @@
   };
 
   w.qrXlsx = satirlar => w.xlsxYap('QR Etiketli', ['Barkod', 'Ürün Adı', 'Miad (Ay/Yıl)', 'Adet'], w.qrSatirlari(satirlar), [16, 44, 14, 8], [0, 2]);
+  w.barkodXlsx = satirlar => w.xlsxYap('Barkodlu', ['Barkod', 'Ürün Adı', 'Miad (Ay/Yıl)', 'Adet'], w.barkodSatirlari(satirlar), [16, 44, 14, 8], [0, 2]);
 })(window);
