@@ -820,8 +820,10 @@ const ZOPT={formats:['DataMatrix','EAN-13','EAN-8','QRCode','Code128'],tryHarder
 // Sıra numaraları telefonda hatırlanır (gecis2): yeni geçiş sona eklenir.
 // kucukFoto: yalnız küçük fotoğrafta (WhatsApp'tan gelen gibi) 1,5 kat büyütme; eğik QR etiketleri okur.
 // g: orta tonları koyulaştırma (gama; siyah zeminli kodlar, aşağıda siyahAdaylar).
+// dn: okuyucunun kapatma temizliği (tryDenoise); yatay beyaz çizgili (yazıcı ucu basmamış) kodlar, 12.12.2026.
 const GECISLER=[{o:1,r:0},{o:1,r:1},{o:0.75,r:2},{o:0.55,r:1},{o:0.4,r:2},{o:0.28,r:3},{o:0.2,r:2},{o:0.4,r:0},
-  {o:0.75,r:1},{o:0.4,r:1},{o:2,r:1,odak:1},{o:2,r:0,odak:1},{o:1.5,r:0,kucukFoto:1},{o:1,r:0,g:2.5}];
+  {o:0.75,r:1},{o:0.4,r:1},{o:2,r:1,odak:1},{o:2,r:0,odak:1},{o:1.5,r:0,kucukFoto:1},{o:1,r:0,g:2.5},{o:0.5,r:0,dn:1}];
+const gecisOpt=g=>g.dn?{...ZOPT,tryDenoise:true}:ZOPT;
 const GAMA=new Map();
 function gamaUygula(veri,gam){let L=GAMA.get(gam);
   if(!L){L=new Uint8ClampedArray(256);for(let i=0;i<256;i++)L[i]=255*Math.pow(i/255,gam);GAMA.set(gam,L)}
@@ -930,6 +932,7 @@ let iyiGecis=(n=>n>=1&&n<GECISLER.length?n:0)(Number(lsGet('gecis2')));
 function canliGecisler(k){
   const sira=[...CANLI_SIRA[k%2]];
   if(k%4===3)sira.push(5);
+  if(k%4===1)sira.push(14);   // temizleme (yatay çizgili baskı)
   return [...(iyiGecis?[iyiGecis]:[]),...sira.filter(g=>g!==iyiGecis)];
 }
 // Yedek okuyucular (telefonun kendi okuyucusu, tekli okuyucu) ters renk denemez: görüntü evrilir.
@@ -937,11 +940,58 @@ function evirYerinde(c){const x=c.getContext('2d'),d=x.getImageData(0,0,c.width,
   for(let i=0;i<a.length;i+=4){a[i]=255-a[i];a[i+1]=255-a[i+1];a[i+2]=255-a[i+2]}x.putImageData(d,0,0);return c}
 function evir(c){const t=document.createElement('canvas');t.width=c.width;t.height=c.height;t.getContext('2d').drawImage(c,0,0);return evirYerinde(t)}
 async function detectWasm(imgData,scale,opt=ZOPT){
-  const r=await window.ZXingWASM.readBarcodes(imgData,opt);
-  return r.filter(b=>b.isValid&&b.text).map(b=>{const p=b.position,pts=[p.topLeft,p.topRight,p.bottomRight,p.bottomLeft];
+  const r=await window.ZXingWASM.readBarcodes(imgData,{...opt,returnErrors:true});
+  const out=[];let kurtar=0;
+  for(const b of r){let text=b.isValid&&b.text?b.text:null;
+    // Bulunup okunamayan karekod: kareler saat şeridine göre yeniden örneklenir (saatleOku)
+    if(!text&&b.format==='DataMatrix'&&/Checksum/.test(b.error||'')&&b.symbol&&kurtar<3){
+      const N=b.symbol.width;if(N===b.symbol.height&&N>=10&&N<=52&&N%2===0){kurtar++;try{text=await saatleOku(imgData,b.position,N,b.isInverted)}catch(e){}}}
+    if(!text)continue;
+    const p=b.position,pts=[p.topLeft,p.topRight,p.bottomRight,p.bottomLeft];
     const cx=pts.reduce((a,q)=>a+q.x,0)/4,cy=pts.reduce((a,q)=>a+q.y,0)/4;
     const rr=Math.max(...pts.map(q=>Math.hypot(q.x-cx,q.y-cy)));
-    return {text:b.text,x:cx/scale,y:cy/scale,r:Math.max(10,rr/scale),pts:pts.map(q=>({x:q.x/scale,y:q.y/scale}))}})}
+    out.push({text,x:cx/scale,y:cy/scale,r:Math.max(10,rr/scale),pts:pts.map(q=>({x:q.x/scale,y:q.y/scale}))})}
+  return out}
+/* Karesi bulunup okunamayan karekod (ChecksumError), 12.12.2026: nokta baskılı ya da kareleri eşit
+   aralıkla basılmamış kodlarda (yazıcı sütun/satır aralığını kaydırıyor: kesik kenarda 3-6 px arası
+   değişen boşluklar) okuyucunun eşit ızgarası kodun bir yanında kareleri kaçırıyor. Kod okuyucunun
+   bulduğu dörtgenden düzleştirilir, dolu kenarlar sola ve alta çevrilir; sütun yerleri üstteki, satır
+   yerleri sağdaki kesik kenarın (saat şeridi) karelerinden tek tek bulunur; her kare ölçülüp temiz
+   bir kod çizilir ve o okunur. Gerçek kutularda (deneme/okunmayan1-2.jpg: biri nokta baskı, biri
+   kareleri aralıklı) iki okuyucu da okumuyordu, bununla ikisi de okunuyor. Döner: metin ya da null. */
+const skc=document.createElement('canvas'),skctx=skc.getContext('2d',{willReadFrequently:true});
+async function saatleOku(veri,q,N,ters){
+  const W=veri.width,H=veri.height,d=veri.data,m=8,S=N*m;
+  const lum=(x,y)=>{const j=(y*W+x)*4,v=d[j]*0.299+d[j+1]*0.587+d[j+2]*0.114;return ters?255-v:v};
+  const ornek=(x,y)=>{const x0=Math.max(0,Math.min(W-2,Math.floor(x))),y0=Math.max(0,Math.min(H-2,Math.floor(y))),fx=Math.min(1,Math.max(0,x-x0)),fy=Math.min(1,Math.max(0,y-y0));
+    return lum(x0,y0)*(1-fx)*(1-fy)+lum(x0+1,y0)*fx*(1-fy)+lum(x0,y0+1)*(1-fx)*fy+lum(x0+1,y0+1)*fx*fy};
+  const P=[q.topLeft,q.topRight,q.bottomRight,q.bottomLeft];let A=new Float32Array(S*S);
+  for(let v=0;v<S;v++)for(let u=0;u<S;u++){const a=(u+.5)/S,b=(v+.5)/S;
+    A[v*S+u]=ornek((1-a)*(1-b)*P[0].x+a*(1-b)*P[1].x+a*b*P[2].x+(1-a)*b*P[3].x,(1-a)*(1-b)*P[0].y+a*(1-b)*P[1].y+a*b*P[2].y+(1-a)*b*P[3].y)}
+  // Dolu kenarlar (L) sol ve alt olacak şekilde döndür
+  const ort=f=>{let t=0;for(let k=0;k<S;k++)t+=f(k);return t/S},h=m>>1;
+  const dondur=X=>{const Y=new Float32Array(S*S);for(let v=0;v<S;v++)for(let u=0;u<S;u++)Y[u*S+(S-1-v)]=X[v*S+u];return Y};
+  let yon=-1;for(let k=0;k<4;k++){const sol=ort(t=>A[t*S+h]),alt=ort(t=>A[(S-1-h)*S+t]),ust=ort(t=>A[h*S+t]),sag=ort(t=>A[t*S+S-1-h]);
+    if(sol<ust&&sol<sag&&alt<ust&&alt<sag){yon=k;break}A=dondur(A)}
+  if(yon<0)return null;
+  // Saat şeridi: koyu koşuların ortaları (2 px'ten kısa koşu gürültü sayılır)
+  const kosular=f=>{const p=new Float32Array(S);let mn=1e9,mx=-1e9;for(let k=0;k<S;k++){let t=0;for(let o=2;o<=m-3;o++)t+=f(k,o);p[k]=t/(m-4);if(p[k]<mn)mn=p[k];if(p[k]>mx)mx=p[k]}
+    const e=(mn+mx)/2,r=[];let bas=-1;for(let k=0;k<=S;k++){const kd=k<S&&p[k]<e;if(kd&&bas<0)bas=k;if(!kd&&bas>=0){if(k-bas>=2)r.push((bas+k-1)/2);bas=-1}}return r};
+  const ck=kosular((k,o)=>A[o*S+k]),rk=kosular((k,o)=>A[k*S+S-1-o]),Y=N/2;
+  if(ck.length!==Y||rk.length!==Y)return null;
+  // Üst şerit: koyu = çift sütunlar; sağ şerit: koyu = tek satırlar (en alttaki dolu kenarla birleşik)
+  const col=[],row=[];
+  for(let i=0;i<Y;i++){col[2*i]=ck[i];col[2*i+1]=i<Y-1?(ck[i]+ck[i+1])/2:ck[i]+(ck[i]-ck[i-1])/2;
+    row[2*i+1]=rk[i];row[2*i]=i>0?(rk[i-1]+rk[i])/2:rk[0]-(rk[1]-rk[0])/2}
+  const deg=new Float32Array(N*N);let mn=1e9,mx=-1e9;
+  for(let j=0;j<N;j++)for(let i=0;i<N;i++){let t=0,k=0;for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){const x=Math.round(col[i]+dx),y=Math.round(row[j]+dy);
+      if(x>=0&&x<S&&y>=0&&y<S){t+=A[y*S+x];k++}}const v=k?t/k:255;deg[j*N+i]=v;if(v<mn)mn=v;if(v>mx)mx=v}
+  const mm=6,Q=3,T=(N+2*Q)*mm;skc.width=skc.height=T;
+  for(const kat of [0.5,0.4,0.6]){const e=mn+(mx-mn)*kat;skctx.fillStyle='#fff';skctx.fillRect(0,0,T,T);skctx.fillStyle='#000';
+    for(let j=0;j<N;j++)for(let i=0;i<N;i++)if(deg[j*N+i]<e)skctx.fillRect((i+Q)*mm,(j+Q)*mm,mm,mm);
+    const r=await window.ZXingWASM.readBarcodes(skctx.getImageData(0,0,T,T),{formats:['DataMatrix'],tryRotate:true,textMode:'Plain'});
+    const b=r.find(x=>x.isValid&&x.text);if(b)return b.text}
+  return null}
 // Telefonun okuyucusu: köşe noktaları varsa onlar, yoksa çevreleyen dikdörtgen
 function yerelSonuc(b){const k=b.cornerPoints&&b.cornerPoints.length===4?b.cornerPoints.map(q=>({x:q.x,y:q.y})):null,bb=b.boundingBox;
   return {text:b.rawValue,x:bb.x+bb.width/2,y:bb.y+bb.height/2,r:Math.max(bb.width,bb.height)/2,
@@ -1015,7 +1065,7 @@ async function kodlariBul(work){
       // Odak yalnız canlı kamerada; büyük fotoğrafta tam boy yumuşatma pahalı, 0,75 ölçek aynı işi görür.
       if(g.odak||(buyuk&&g.o===1&&g.r)||(g.kucukFoto&&boy>2000))continue;
       if(buyuk&&g.g)g={...g,o:0.6};   // siyah zeminli kodları büyük fotoğrafta asıl adaylar okur
-      try{found=found.concat(await detectWasm(gecisGoruntusu(work,g),g.o))}catch(e){}
+      try{found=found.concat(await detectWasm(gecisGoruntusu(work,g),g.o,gecisOpt(g)))}catch(e){}
       await tick()}
     // Siyah zeminli kodlar: okunmamış her beyaz kare kesilip tam çözünürlükte okunur
     try{for(const d of siyahAdaylar(work,null,800)){
@@ -1173,7 +1223,7 @@ async function detectFrame(v){
       for(const gi of canliGecisler(n>>1)){const g=GECISLER[gi],al=g.odak?odak:alan;
         // Odak geçişi küçültülmüş kareden değil videonun kendisinden alınır (yüksek çözünürlükte gerçek ayrıntı).
         const img=g.odak?gecisGoruntusu(v,g,al,1/sc):gecisGoruntusu(fc,g,al);
-        const bulunan=(await detectWasm(img,g.o)).map(f=>({...f,x:(al.x+f.x)/sc,y:(al.y+f.y)/sc,r:f.r/sc,pts:f.pts.map(q=>({x:(al.x+q.x)/sc,y:(al.y+q.y)/sc}))}));
+        const bulunan=(await detectWasm(img,g.o,gecisOpt(g))).map(f=>({...f,x:(al.x+f.x)/sc,y:(al.y+f.y)/sc,r:f.r/sc,pts:f.pts.map(q=>({x:(al.x+q.x)/sc,y:(al.y+q.y)/sc}))}));
         if(bulunan.length){if(gi!==iyiGecis){iyiGecis=gi;lsSet('gecis2',String(gi))}return bulunan}}
       return [];
     }catch(e){useWasm=false}}
