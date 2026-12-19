@@ -211,7 +211,11 @@ tr.ayrinti>td{background:var(--sunk);padding:10px 12px 12px}
     </div>
 
     <section class="panel" aria-label="Sayımlar">
-      <div class="label">SAYIMLAR<span class="ipucu" tabindex="0" data-ipucu="Son 20 sayım. Bir sayıma tıklayın: üstte ayrıntısı açılır, kişi ve ürün listeleriyle düzeltebilir, dosyalarını alabilirsiniz. Açık sayıma dönmek için üstteki düğme ya da açık sayımın satırı. Sil: kapanmış sayımı kutularıyla birlikte siler, geri alınamaz; numarası yeniden kullanılmaz. Açık sayım silinmez: önce Yeni sayım başlat."></span></div>
+      <div class="label">SAYIMLAR<span class="ipucu" tabindex="0" data-ipucu="Son 20 sayım. Bir sayıma tıklayın: üstte ayrıntısı açılır, kişi ve ürün listeleriyle düzeltebilir, dosyalarını alabilirsiniz. Açık sayıma dönmek için üstteki düğme ya da açık sayımın satırı. Sil: kapanmış sayımı kutularıyla birlikte siler, geri alınamaz; numarası yeniden kullanılmaz. Açık sayım silinmez: önce Yeni sayım başlat. Tümünü sil: açık sayım dahil bütün sayımlar ve kutular silinir, numara 1'den başlar; ürün isimleri ve telefon kurulumu kalır."></span><button type="button" id="hepsiSilBtn" class="sil" style="order:100;letter-spacing:0;font-weight:600">Tümünü sil</button></div>
+      <div class="confirm" id="hepsiSilOnay" hidden style="margin-bottom:8px">
+        <span id="hepsiSilMetin"></span>
+        <span class="row"><button type="button" id="hepsiSilHayir">Vazgeç</button><button type="button" id="hepsiSilEvet" class="primary">Evet, hepsini sil</button></span>
+      </div>
       <div class="confirm" id="sayimSilOnay" hidden style="margin-bottom:8px">
         <span id="sayimSilMetin"></span>
         <span class="row"><button type="button" id="sayimSilHayir">Vazgeç</button><button type="button" id="sayimSilEvet" class="primary">Evet, sayımı sil</button></span>
@@ -517,6 +521,19 @@ $('sayimSilEvet').onclick=async()=>{if(!silinecek)return;const s=silinecek;silin
     toast(`Sayım #${v.silinen_sayim} silindi (${Number(v.silinen_kutu).toLocaleString('tr-TR')} kutu)`);durumCek()}
   catch(e){toast(hataMetni(e,'sayım silinemedi'))}
   finally{b.disabled=false;b.textContent='Evet, sayımı sil'}};
+
+/* ---------- bütün sayımları silme (Kod.gs sifirla_) ---------- */
+$('hepsiSilBtn').onclick=()=>{
+  const n=durum.gecmis.length,kutu=durum.gecmis.reduce((t,s)=>t+(Number(s.kutu)||0),0);
+  $('hepsiSilMetin').textContent=`Bütün sayımlar silinsin mi? Listede ${n} sayım, ${kutu.toLocaleString('tr-TR')} kutu var; açık sayım da silinir, numara 1'den başlar. Ürün isimleri ve telefon kurulumu kalır. Geri alınamaz.`;
+  $('hepsiSilOnay').hidden=false;$('hepsiSilOnay').scrollIntoView({block:'nearest',behavior:'smooth'})};
+$('hepsiSilHayir').onclick=()=>{$('hepsiSilOnay').hidden=true};
+$('hepsiSilEvet').onclick=async()=>{const b=$('hepsiSilEvet');b.disabled=true;b.textContent='Siliniyor…';
+  try{const v=await apiPost('sifirla',{onay:'SIFIRLA'});$('hepsiSilOnay').hidden=true;
+    secili=null;acikUrun=null;kisiSec='';durum.rev='';
+    toast(`Bütün sayımlar silindi (${v.silinen_sayim} sayım${v.silinen_kutu!=null?`, ${Number(v.silinen_kutu).toLocaleString('tr-TR')} kutu`:''}); Sayım #${v.sayim_id} başladı`);durumCek()}
+  catch(e){toast(hataMetni(e,'sayımlar silinemedi'))}
+  finally{b.disabled=false;b.textContent='Evet, hepsini sil'}};
 
 /* ---------- silme (Kod.gs temizle_) ---------- */
 const hataMetni=(e,ne)=>e.ag?`Bağlantı yok; ${ne}`:e.message==='bilinmeyen işlem'?'Google\'daki kod eski: Kod.gs güncellenmeli':e.message;

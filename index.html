@@ -373,12 +373,17 @@ async function durumCek(){
   cekiliyor=true;
   try{const p={rev:durum.rev};if(ben.ad){p.kisi=ben.ad;p.kk=String(kkSet.size)}
     const v=await apiGet('durum',p);
-    if(v.degisti){durum=v;urunMap=new Map(v.urunler.map(u=>[u.gtin,u]));
+    if(v.degisti){const eskiMap=urunMap;durum=v;urunMap=new Map(v.urunler.map(u=>[u.gtin,u]));
+      // Masadan silinen ya da azalan ürünlerin "sayıldı" hafızası boşalır: o kutular yeniden
+      // okutulunca Google'a sorulur (19.12.2026: listede olmayan ilaç "zaten sayıldı" diyordu)
+      if(ben.ad&&yerelSayilan.size){const n=(m,g)=>{const u=m.get(g);return u?u.kisiler[ben.ad]||0:0};
+        for(const k of [...yerelSayilan.keys()]){const g=k.split('|')[0],simdi=n(urunMap,g);if(!simdi||simdi<n(eskiMap,g))yerelSayilan.delete(k)}}
       if(v.karekodlu)kkSet=new Set(v.karekodlu);
       const r=Number(v.rev);ekBekleyen=isNaN(r)?[]:ekBekleyen.filter(e=>e.rev>r);
       if(v.ad_surum!=null&&v.ad_surum!==adSurum)adlarCek();
       // Yeni sayıma geçildiyse (bu ya da başka telefon) telefonun "sayıldı" hafızası boşalır
-      if(v.sayim){if(yerelSayim!==null&&yerelSayim!==v.sayim.id)yerelSayilan.clear();yerelSayim=v.sayim.id}
+      // (bütün sayımlar silinip numara 1'den başladıysa numara aynı olabilir: başlangıç da karşılaştırılır)
+      if(v.sayim){const ys=v.sayim.id+'|'+v.sayim.baslangic;if(yerelSayim!==null&&yerelSayim!==ys)yerelSayilan.clear();yerelSayim=ys}
       render()}}
   catch(e){}
   finally{cekiliyor=false;if(yineCek){yineCek=false;durumCek()}}
