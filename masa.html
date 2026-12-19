@@ -211,7 +211,11 @@ tr.ayrinti>td{background:var(--sunk);padding:10px 12px 12px}
     </div>
 
     <section class="panel" aria-label="Sayımlar">
-      <div class="label">SAYIMLAR<span class="ipucu" tabindex="0" data-ipucu="Son 20 sayım. Bir sayıma tıklayın: üstte ayrıntısı açılır, kişi ve ürün listeleriyle düzeltebilir, dosyalarını alabilirsiniz. Açık sayıma dönmek için üstteki düğme ya da açık sayımın satırı."></span></div>
+      <div class="label">SAYIMLAR<span class="ipucu" tabindex="0" data-ipucu="Son 20 sayım. Bir sayıma tıklayın: üstte ayrıntısı açılır, kişi ve ürün listeleriyle düzeltebilir, dosyalarını alabilirsiniz. Açık sayıma dönmek için üstteki düğme ya da açık sayımın satırı. Sil: kapanmış sayımı kutularıyla birlikte siler, geri alınamaz; numarası yeniden kullanılmaz. Açık sayım silinmez: önce Yeni sayım başlat."></span></div>
+      <div class="confirm" id="sayimSilOnay" hidden style="margin-bottom:8px">
+        <span id="sayimSilMetin"></span>
+        <span class="row"><button type="button" id="sayimSilHayir">Vazgeç</button><button type="button" id="sayimSilEvet" class="primary">Evet, sayımı sil</button></span>
+      </div>
       <div class="tablo" style="max-height:none">
         <table>
           <thead><tr><th>NO</th><th>BAŞLANGIÇ</th><th>BİTİŞ</th><th class="s">KUTU</th><th></th></tr></thead>
@@ -492,9 +496,27 @@ function gecmisCiz(){
     const td=el('td','s'),t=el('button','','TXT'),b=el('button','','Barkod'),x=el('button','','QR Excel'),c=el('button','','CSV');
     t.type=b.type=x.type=c.type='button';t.onclick=()=>sayimIndir(s,'txt',$('gsOpt').checked);c.onclick=()=>sayimIndir(s,'csv');
     b.onclick=()=>karekodsuzIndir(s,'barkod');x.onclick=()=>karekodsuzIndir(s,'qr');
-    td.append(t,' ',b,' ',x,' ',c);tr.append(td);g.append(tr)}
+    td.append(t,' ',b,' ',x,' ',c);
+    if(s.bitis){const sl=el('button','sil','Sil');sl.type='button';sl.title=`Sayım #${s.id} — sil`;sl.onclick=()=>sayimSilSor(s);td.append(' ',sl)}
+    tr.append(td);g.append(tr)}
   if(!durum.gecmis.length){const tr=el('tr'),td=el('td','bos','Henüz sayım yok.');td.colSpan=5;tr.append(td);g.append(tr)}
 }
+
+/* ---------- sayım silme (Kod.gs sayimSil_; yalnız kapanmış sayım) ---------- */
+let silinecek=null;
+function sayimSilSor(s){
+  silinecek=s;
+  $('sayimSilMetin').textContent=`Sayım #${s.id} (${fmtZaman(s.baslangic)} – ${fmtZaman(s.bitis)}, ${Number(s.kutu).toLocaleString('tr-TR')} kutu) silinsin mi? Kutuları ve listedeki satırı silinir; geri alınamaz.`;
+  $('sayimSilOnay').hidden=false;$('sayimSilOnay').scrollIntoView({block:'nearest',behavior:'smooth'})}
+$('sayimSilHayir').onclick=()=>{$('sayimSilOnay').hidden=true;silinecek=null};
+$('sayimSilEvet').onclick=async()=>{if(!silinecek)return;const s=silinecek;silinecek=null;const b=$('sayimSilEvet');
+  b.disabled=true;b.textContent='Siliniyor…';
+  try{const v=await apiPost('sayim_sil',{sayim_id:s.id,onay:'SAYIM_SIL'});$('sayimSilOnay').hidden=true;
+    if(secili&&secili.sayim.id===s.id){secili=null;acikUrun=null;kisiSec=''}
+    durum.gecmis=durum.gecmis.filter(x=>x.id!==s.id);durum.rev='';ciz();
+    toast(`Sayım #${v.silinen_sayim} silindi (${Number(v.silinen_kutu).toLocaleString('tr-TR')} kutu)`);durumCek()}
+  catch(e){toast(hataMetni(e,'sayım silinemedi'))}
+  finally{b.disabled=false;b.textContent='Evet, sayımı sil'}};
 
 /* ---------- silme (Kod.gs temizle_) ---------- */
 const hataMetni=(e,ne)=>e.ag?`Bağlantı yok; ${ne}`:e.message==='bilinmeyen işlem'?'Google\'daki kod eski: Kod.gs güncellenmeli':e.message;
