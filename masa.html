@@ -366,7 +366,7 @@ function kisiTablosu(){
   for(const t of m.values())t.urunler.sort((a,b)=>adOf(a.u).localeCompare(adOf(b.u),'tr'));
   return new Map([...m].sort((a,b)=>b[1].kutu-a[1].kutu||a[0].localeCompare(b[0],'tr')));
 }
-function ciz(){listeCiz();gecmisCiz();adlarIpucuCiz()}
+function ciz(){listeCiz();gecmisCiz();adlarIpucuCiz();isimsizSor()}
 function adlarIpucuCiz(){const e=$('adlarIpucu'),b=e.querySelector('.balon');if(!b)return;
   const n=durum.urun_adi_sayisi;b.textContent=(n?`${n.toLocaleString('tr-TR')} ürün ismi yüklü. `:'')+(envBilgi?`Bilgi Sistemi'nde ${envBilgi}. `:'')+e.dataset.ipucu}
 function listeCiz(){
@@ -617,25 +617,47 @@ async function adlarGonder(adlar){
 /* Bilgi Sistemi (Stok Analizi) çerçevesindeyken: Sipariş Planı'nın ürün listesi oradan istenir (postMessage). Üst
    sayfa yerel dosya (file://) olduğu için adresi denetlenemez; yalnız üst pencereden gelen yanıt alınır. */
 const UST=window.parent!==window?window.parent:null;
-var envBilgi='',envBekle=null;   // var: adlarIpucuCiz bu satırdan önce çağrılabilir
+var envBilgi='',envBekle=null,adBekle=null,adSoruldu=new Set(),otoIste=false;   // var: ciz bu satırdan önce çağrılabilir
 window.addEventListener('message',e=>{
   if(!UST||e.source!==UST||!e.data||typeof e.data!=='object')return;
   const d=e.data;
   if(d.tur==='stokSayimUrunVar'&&typeof d.n==='number'){
     envBilgi=`${d.n.toLocaleString('tr-TR')} ürün${d.tarih?' ('+String(d.tarih).slice(0,20)+')':''}`;
-    $('envBtn').hidden=!(d.n>0);$('envBtn').title=envBilgi;adlarIpucuCiz()}
+    $('envBtn').hidden=!(d.n>0);$('envBtn').title=envBilgi;adlarIpucuCiz();
+    if(d.n>0&&d.surum)otoAdlar(String(d.surum).slice(0,30));isimsizSor()}
   else if(d.tur==='stokSayimUrunler'&&envBekle){const f=envBekle;envBekle=null;f(d)}
+  else if(d.tur==='stokSayimAdlar'&&adBekle){const f=adBekle;adBekle=null;f(d)}
 });
+const adSuz=a=>{const s={};for(const [k,v] of Object.entries(a&&typeof a==='object'?a:{}))if(/^\d{14}$/.test(k)&&typeof v==='string'&&v.trim())s[k]=v.trim().slice(0,200);return s};
+function envIste(){return new Promise((ok,no)=>{envBekle=ok;UST.postMessage({tur:'stokSayimUrunIste'},'*');
+  setTimeout(()=>{if(envBekle===ok){envBekle=null;no(new Error('Bilgi Sistemi yanıt vermedi'))}},10000)})}
+/** Tria listesi yenilendiyse (her gece) Google'da adı olmayan barkodlar kendiliğinden eklenir; elle yazılmış adlara dokunulmaz. */
+async function otoAdlar(surum){
+  if(otoIste||envBekle||!ayar.url||lsGet('oto-ad')===surum)return;
+  otoIste=true;
+  try{const yeni=adSuz((await envIste()).adlar),v=await apiGet('adlar',{surum:''}),var_=v.adlar||{},eksik={};
+    for(const k in yeni)if(!var_[k])eksik[k]=yeni[k];
+    const n=Object.keys(eksik).length;if(n){await adlarGonder(eksik);toast(`${n.toLocaleString('tr-TR')} barkodun ismi eklendi`);seciliYenile()}
+    lsSet('oto-ad',surum)}
+  catch(e){}   // bir sonraki açılışta yeniden denenir
+  finally{otoIste=false}
+}
+/** Listede isimsiz kalan barkodlar Bilgi Sistemi'ne sorulur (bütün ürün kartları); her barkod bir kez. */
+async function isimsizSor(){
+  if(!UST||!envBilgi||adBekle||otoIste)return;
+  const g=[...new Set(gorunen().urunler.filter(u=>!u.ad&&!adSoruldu.has(u.gtin)).map(u=>u.gtin))].slice(0,2000);if(!g.length)return;
+  try{const d=await new Promise((ok,no)=>{adBekle=ok;UST.postMessage({tur:'stokSayimAdIste',g},'*');setTimeout(()=>{if(adBekle===ok){adBekle=null;no(new Error('zaman'))}},10000)});
+    const a=adSuz(d.adlar);for(const k in a)if(!g.includes(k))delete a[k];
+    const n=Object.keys(a).length;if(n){await adlarGonder(a);toast(`${n} isimsiz ürünün ismi bulundu`);seciliYenile()}
+    g.forEach(x=>adSoruldu.add(x))}
+  catch(e){}
+}
 if(UST)UST.postMessage({tur:'stokSayimMerhaba'},'*');
 $('envBtn').onclick=async()=>{
   if(!UST||envBekle)return;
   const btn=$('envBtn');btn.disabled=true;btn.textContent='Alınıyor…';
   try{
-    const d=await new Promise((ok,no)=>{envBekle=ok;UST.postMessage({tur:'stokSayimUrunIste'},'*');
-      setTimeout(()=>{if(envBekle){envBekle=null;no(new Error('Bilgi Sistemi yanıt vermedi'))}},10000)});
-    const adlar={};
-    for(const [k,v] of Object.entries(d.adlar&&typeof d.adlar==='object'?d.adlar:{}))
-      if(/^\d{14}$/.test(k)&&typeof v==='string'&&v.trim())adlar[k]=v.trim().slice(0,200);
+    const adlar=adSuz((await envIste()).adlar);
     if(!Object.keys(adlar).length){toast('Bilgi Sistemi\'nde ürün listesi yok');return}
     btn.textContent='Yükleniyor…';
     const n=await adlarGonder(adlar);toast(`${n.toLocaleString('tr-TR')} ürün ismi envanterden güncellendi`)}
